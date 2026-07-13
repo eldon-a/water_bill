@@ -136,9 +136,9 @@ function ReadingInput({ data, month, setMonth, onSaved, notify }) {
     if (invalid) return;
     setSaving(true);
     try {
-      await saveReading({ month, businessId, waterCurrent: number(form.waterCurrent), electricCurrent: number(form.electricCurrent) });
+      const result = await saveReading({ month, businessId, waterCurrent: number(form.waterCurrent), electricCurrent: number(form.electricCurrent) });
       notify(existing ? '검침 기록을 수정했습니다.' : '검침 기록을 저장했습니다.');
-      await onSaved();
+      await onSaved(result);
     } catch (error) { notify(error.message, 'error'); } finally { setSaving(false); }
   };
 
@@ -160,7 +160,7 @@ function ReadingInput({ data, month, setMonth, onSaved, notify }) {
       </>}
     </section>
     <section className="card recent-card"><div className="card-title"><h2>이번 달 입력 현황</h2><span className="subtle">{enteredIds.size} / {data.businesses.length} 완료</span></div><div className="reading-list">{data.businesses.map((item) => { const record = data.readings.find((r) => sameId(r.businessId, item.id)); return <button key={item.id} onClick={() => setBusinessId(item.id)}><span className={record ? 'done' : ''}>{record ? Icons.check : '—'}</span><div><b>{item.name}</b><small>{item.id}</small></div><em>{record ? `수도 ${fmt(record.waterUsage, 2)} · 전기 ${fmt(record.electricUsage, 2)}` : '미입력'}</em></button>; })}</div></section>
-    {bulkOpen && <BulkReadingModal businesses={data.businesses} previousReadings={data.previousReadings} targetMonth={previousMonth(month)} onClose={() => setBulkOpen(false)} notify={notify} onSaved={async () => { setBulkOpen(false); await onSaved(); }}/>} 
+    {bulkOpen && <BulkReadingModal businesses={data.businesses} previousReadings={data.previousReadings} targetMonth={previousMonth(month)} onClose={() => setBulkOpen(false)} notify={notify} onSaved={async (result) => { setBulkOpen(false); await onSaved(result); }}/>} 
   </main>;
 }
 
@@ -176,9 +176,9 @@ function BulkReadingModal({ businesses, previousReadings, targetMonth, onClose, 
     if (!validRows.length) return;
     setSaving(true);
     try {
-      await saveReadingsBulk({ month: targetMonth, readings: validRows.map((row) => ({ businessId: row.businessId, waterCurrent: number(row.waterCurrent), electricCurrent: number(row.electricCurrent) })) });
+      const result = await saveReadingsBulk({ month: targetMonth, readings: validRows.map((row) => ({ businessId: row.businessId, waterCurrent: number(row.waterCurrent), electricCurrent: number(row.electricCurrent) })) });
       notify(`${targetMonth.replace('-', '년 ')}월 검침 기록 ${validRows.length}건을 저장했습니다.`);
-      await onSaved();
+      await onSaved(result);
     } catch (error) { notify(error.message, 'error'); } finally { setSaving(false); }
   };
   return <div className="modal-backdrop" onMouseDown={onClose}><div className="modal bulk-modal" onMouseDown={(event) => event.stopPropagation()}><div className="card-title"><div><p className="eyebrow">PREVIOUS MONTH READINGS</p><h2>전월 검침 기록 일괄 등록</h2></div><span className="status good">{targetMonth.replace('-', '년 ')}월</span></div><p className="helper">각 업체의 전월 말 계량기 수치를 입력하세요. 값이 비어 있는 업체는 저장에서 제외됩니다.</p><div className="bulk-table"><div className="bulk-head"><span>업체명</span><span>수도 계량값 (m³)</span><span>전기 계량값 (kWh)</span></div>{rows.map((row, index) => <div className="bulk-row" key={row.businessId}><div><b>{row.businessName}</b><small>{row.businessId}</small></div><input type="number" min="0" step="0.01" value={row.waterCurrent} onChange={(event) => update(index, 'waterCurrent', event.target.value)} placeholder="0"/><input type="number" min="0" step="0.01" value={row.electricCurrent} onChange={(event) => update(index, 'electricCurrent', event.target.value)} placeholder="0"/></div>)}</div><div className="modal-actions bulk-actions"><small>{validRows.length} / {businesses.length}건 저장 예정</small><button className="secondary" onClick={onClose}>취소</button><button className="primary" disabled={!validRows.length || saving} onClick={submit}>{saving ? '저장 중…' : '일괄 저장'}</button></div></div></div>;
@@ -196,14 +196,14 @@ function Admin({ data, month, setMonth, onSaved, notify, onLogout, onAuthExpired
   useEffect(() => setBillForm({ waterUsage: bill.waterUsage ?? '', waterAmount: bill.waterAmount ?? '', electricUsage: bill.electricUsage ?? '', electricAmount: bill.electricAmount ?? '', memo: bill.memo ?? '' }), [month, bill.updatedAt]);
 
   const saveBillForm = async () => {
-    try { await saveBill({ month, ...billForm }); notify('고지서 정보를 저장했습니다.'); await onSaved(); } catch (error) { if (error.code === 'admin_required') onAuthExpired(); notify(error.message, 'error'); }
+    try { const result = await saveBill({ month, ...billForm }); notify('고지서 정보를 저장했습니다.'); await onSaved(result); } catch (error) { if (error.code === 'admin_required') onAuthExpired(); notify(error.message, 'error'); }
   };
   const saveCompany = async (form) => {
-    try { await saveBusiness(form); setEditing(null); notify('업체 정보를 저장했습니다.'); await onSaved(); } catch (error) { if (error.code === 'admin_required') onAuthExpired(); notify(error.message, 'error'); }
+    try { const result = await saveBusiness({ ...form, month }); setEditing(null); notify('업체 정보를 저장했습니다.'); await onSaved(result); } catch (error) { if (error.code === 'admin_required') onAuthExpired(); notify(error.message, 'error'); }
   };
   const remove = async (business) => {
     if (!window.confirm(`${business.name} 업체를 삭제하시겠습니까? 기존 검침 이력은 보존됩니다.`)) return;
-    try { await deleteBusiness(business.id); notify('업체를 삭제했습니다.'); await onSaved(); } catch (error) { if (error.code === 'admin_required') onAuthExpired(); notify(error.message, 'error'); }
+    try { const result = await deleteBusiness(business.id, month); notify('업체를 삭제했습니다.'); await onSaved(result); } catch (error) { if (error.code === 'admin_required') onAuthExpired(); notify(error.message, 'error'); }
   };
 
   return <main>
@@ -252,6 +252,10 @@ export default function App() {
 
   const notify = (message, type = 'success') => { setToast({ message, type }); window.setTimeout(() => setToast(null), 2800); };
   const load = async () => { setLoading(true); try { setData(await getDashboard(month)); setError(''); } catch (e) { setError(e.message); } finally { setLoading(false); } };
+  const refreshAfterSave = async (result) => {
+    if (result?.dashboard) { setData(result.dashboard); setError(''); return; }
+    await load();
+  };
   useEffect(() => { load(); }, [month]);
   const go = (nextPage) => {
     if (nextPage === 'admin' && !adminUnlocked) { setLoginOpen(true); return; }
@@ -260,8 +264,8 @@ export default function App() {
   const lockAdmin = () => { clearAdminSession(); setAdminUnlocked(false); setPage('dashboard'); };
   const handleLogout = async () => { try { await logoutAdmin(); } catch { /* 로컬 세션은 항상 종료 */ } finally { lockAdmin(); notify('관리자 로그아웃되었습니다.'); } };
   let content;
-  if (page === 'reading') content = <ReadingInput data={data} month={month} setMonth={setMonth} onSaved={load} notify={notify}/>;
-  else if (page === 'admin' && adminUnlocked) content = <Admin data={data} month={month} setMonth={setMonth} onSaved={load} notify={notify} onLogout={handleLogout} onAuthExpired={lockAdmin}/>;
+  if (page === 'reading') content = <ReadingInput data={data} month={month} setMonth={setMonth} onSaved={refreshAfterSave} notify={notify}/>;
+  else if (page === 'admin' && adminUnlocked) content = <Admin data={data} month={month} setMonth={setMonth} onSaved={refreshAfterSave} notify={notify} onLogout={handleLogout} onAuthExpired={lockAdmin}/>;
   else content = <Dashboard data={data} month={month} setMonth={setMonth} onRefresh={(target) => go(target)}/>;
 
   return <div className="app-shell"><AppHeader page={page} setPage={go}/>{error && <div className="error-banner">{error} <button onClick={load}>다시 시도</button></div>}{loading ? <div className="loading"><span/><p>데이터를 불러오는 중입니다</p></div> : content}<footer><span className="brand-mark mini">W</span><p>WATER&amp;WATT <small>상가 유틸리티 배분 관리</small></p><em>Google Sheets 연동</em></footer>{loginOpen && <AdminLoginModal onClose={() => setLoginOpen(false)} onSuccess={() => { setAdminUnlocked(true); setLoginOpen(false); setPage('admin'); }}/>}<Toast toast={toast}/></div>;

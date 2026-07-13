@@ -133,10 +133,11 @@ function showWebAppUrl() {
   SpreadsheetApp.getUi().alert('배포된 API 주소\n\n' + (ScriptApp.getService().getUrl() || '아직 웹 앱으로 배포되지 않았습니다.'));
 }
 
-function ensureSheet_(ss, name, headers, color) {
+function ensureSheet_(ss, name, headers, color, format) {
   let sheet = ss.getSheetByName(name);
   if (!sheet) sheet = ss.insertSheet(name);
   if (sheet.getLastRow() === 0) sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  if (format === false) return sheet;
   sheet.setFrozenRows(1);
   sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground(color);
   sheet.autoResizeColumns(1, headers.length);
@@ -146,9 +147,9 @@ function ensureSheet_(ss, name, headers, color) {
 function sheets_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   return {
-    business: ensureSheet_(ss, CONFIG.BUSINESS_SHEET, HEADERS.business, '#dcefe7'),
-    reading: ensureSheet_(ss, CONFIG.READING_SHEET, HEADERS.reading, '#e4f1f8'),
-    bill: ensureSheet_(ss, CONFIG.BILL_SHEET, HEADERS.bill, '#fff0d5')
+    business: ensureSheet_(ss, CONFIG.BUSINESS_SHEET, HEADERS.business, '#dcefe7', false),
+    reading: ensureSheet_(ss, CONFIG.READING_SHEET, HEADERS.reading, '#e4f1f8', false),
+    bill: ensureSheet_(ss, CONFIG.BILL_SHEET, HEADERS.bill, '#fff0d5', false)
   };
 }
 
@@ -159,11 +160,9 @@ function getDashboard_(payload) {
   const businesses = allBusinesses.filter(function(item) { return item.active; });
   const activeIds = {};
   businesses.forEach(function(item) { activeIds[normalizeId_(item.id)] = true; });
-  const storedReadings = readReadings_(sheets.reading, month).filter(function(item) { return activeIds[normalizeId_(item.businessId)]; });
-  const previousReadings = {};
-  businesses.forEach(function(business) {
-    previousReadings[business.id] = findPreviousReading_(sheets.reading, business.id, month) || { waterCurrent: 0, electricCurrent: 0 };
-  });
+  const allReadings = readReadingRows_(sheets.reading);
+  const storedReadings = allReadings.filter(function(item) { return item.month === month && activeIds[normalizeId_(item.businessId)]; });
+  const previousReadings = previousReadingsByBusiness_(allReadings, businesses, month);
   // 전월 기록이 나중에 일괄 등록된 경우에도 기존 당월 행의 저장된 전월값을 사용하지 않고
   // 현재 DB의 실제 직전 기록을 기준으로 사용량을 다시 계산한다.
   const readings = storedReadings.map(function(item) {
@@ -226,10 +225,43 @@ function readReadings_(sheet, month) {
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.reading.length).getValues().filter(function(row) { return normalizeMonthCell_(row[1]) === month; }).map(readingFromRow_);
 }
 
+function readReadingRows_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  return sheet.getRange(2, 1, lastRow - 1, HEADERS.reading.length).getValues()
+    .filter(function(row) { return String(row[0]).trim(); })
+    .map(readingFromRow_);
+}
+
 function readingFromRow_(row) {
   const waterPrevious = num_(row[4]), waterCurrent = num_(row[5]);
   const electricPrevious = num_(row[7]), electricCurrent = num_(row[8]);
   return { id: String(row[0]), month: normalizeMonthCell_(row[1]), businessId: normalizeId_(row[2]), businessName: String(row[3]).trim(), waterPrevious: waterPrevious, waterCurrent: waterCurrent, waterUsage: Math.max(0, waterCurrent - waterPrevious), electricPrevious: electricPrevious, electricCurrent: electricCurrent, electricUsage: Math.max(0, electricCurrent - electricPrevious), updatedAt: displayDate_(row[10]) };
+}
+
+function previousReadingsByBusiness_(readings, businesses, month) {
+  const activeIds = {};
+  businesses.forEach(function(business) { activeIds[normalizeId_(business.id)] = business.id; });
+  const latestById = {};
+  readings.forEach(function(item) {
+    const businessId = normalizeId_(item.businessId);
+    if (!activeIds[businessId] || !item.month || item.month >= month) return;
+    if (!latestById[businessId] || item.month > latestById[businessId].month) latestById[businessId] = item;
+  });
+  const result = {};
+  businesses.forEach(function(business) {
+    result[business.id] = latestById[normalizeId_(business.id)] || { waterCurrent: 0, electricCurrent: 0 };
+  });
+  return result;
+}
+
+function previousReadingFromRows_(readings, businessId, month) {
+  businessId = normalizeId_(businessId);
+  let latest = null;
+  readings.forEach(function(item) {
+    if (normalizeId_(item.businessId) === businessId && item.month && item.month < month && (!latest || item.month > latest.month)) latest = item;
+  });
+  return latest;
 }
 
 function findPreviousReading_(sheet, businessId, month) {
@@ -258,12 +290,12 @@ function saveReading_(payload) {
     const sheets = sheets_();
     const business = readBusinesses_(sheets.business).filter(function(item) { return normalizeId_(item.id) === businessId && item.active; })[0];
     if (!business) throw new Error('운영 중인 업체를 찾을 수 없습니다.');
-    const previous = findPreviousReading_(sheets.reading, businessId, month) || { waterCurrent: 0, electricCurrent: 0 };
+    const previous = previousReadingFromRows_(readReadingRows_(sheets.reading), businessId, month) || { waterCurrent: 0, electricCurrent: 0 };
     const waterCurrent = num_(payload.waterCurrent), electricCurrent = num_(payload.electricCurrent);
     if (waterCurrent < previous.waterCurrent || electricCurrent < previous.electricCurrent) throw new Error('현재 계량기 수치는 전월 수치보다 작을 수 없습니다.');
     const row = [month + '_' + businessId, month, businessId, business.name, previous.waterCurrent, waterCurrent, waterCurrent - previous.waterCurrent, previous.electricCurrent, electricCurrent, electricCurrent - previous.electricCurrent, new Date()];
     upsert_(sheets.reading, 1, row[0], row);
-    return readingFromRow_(row);
+    return withDashboard_(month, { reading: readingFromRow_(row) });
   });
 }
 
@@ -275,6 +307,7 @@ function saveReadingsBulk_(payload) {
     const sheets = sheets_();
     const businessMap = {};
     readBusinesses_(sheets.business).filter(function(item) { return item.active; }).forEach(function(item) { businessMap[normalizeId_(item.id)] = item; });
+    const allReadings = readReadingRows_(sheets.reading);
     const seen = {};
     const prepared = readings.map(function(item) {
       const businessId = normalizeId_(item.businessId);
@@ -282,14 +315,14 @@ function saveReadingsBulk_(payload) {
       if (!business) throw new Error('운영 중인 업체를 찾을 수 없습니다: ' + businessId);
       if (seen[businessId]) throw new Error('중복된 업체가 있습니다: ' + business.name);
       seen[businessId] = true;
-      const previous = findPreviousReading_(sheets.reading, businessId, month) || { waterCurrent: 0, electricCurrent: 0 };
+      const previous = previousReadingFromRows_(allReadings, businessId, month) || { waterCurrent: 0, electricCurrent: 0 };
       const waterCurrent = nonNegative_(item.waterCurrent, business.name + ' 수도 계량값');
       const electricCurrent = nonNegative_(item.electricCurrent, business.name + ' 전기 계량값');
       if (waterCurrent < previous.waterCurrent || electricCurrent < previous.electricCurrent) throw new Error(business.name + '의 계량값이 이전 기록보다 작습니다.');
       return [month + '_' + businessId, month, businessId, business.name, previous.waterCurrent, waterCurrent, waterCurrent - previous.waterCurrent, previous.electricCurrent, electricCurrent, electricCurrent - previous.electricCurrent, new Date()];
     });
-    prepared.forEach(function(row) { upsert_(sheets.reading, 1, row[0], row); });
-    return { count: prepared.length, month: month };
+    upsertRows_(sheets.reading, 1, prepared);
+    return withDashboard_(month, { count: prepared.length, month: month });
   });
 }
 
@@ -298,12 +331,13 @@ function saveBill_(payload) {
     const month = validMonth_(payload.month);
     const row = [month, nonNegative_(payload.waterUsage, '수도 사용량'), nonNegative_(payload.waterAmount, '수도 금액'), nonNegative_(payload.electricUsage, '전기 사용량'), nonNegative_(payload.electricAmount, '전기 금액'), clean_(payload.memo), new Date()];
     upsertMonth_(sheets_().bill, month, row);
-    return { month: month, waterUsage: row[1], waterAmount: row[2], electricUsage: row[3], electricAmount: row[4], memo: row[5], updatedAt: displayDate_(row[6]) };
+    return withDashboard_(month, { bill: { month: month, waterUsage: row[1], waterAmount: row[2], electricUsage: row[3], electricAmount: row[4], memo: row[5], updatedAt: displayDate_(row[6]) } });
   });
 }
 
 function saveBusiness_(payload) {
   return locked_(function() {
+    const month = payload.month ? validMonth_(payload.month) : '';
     const id = clean_(payload.id).toUpperCase(), name = clean_(payload.name);
     if (!id || !name) throw new Error('업체 ID와 업체명을 모두 입력하세요.');
     if (!/^[A-Z0-9_-]+$/.test(id)) throw new Error('업체 ID는 영문 대문자, 숫자, -, _만 사용할 수 있습니다.');
@@ -313,18 +347,29 @@ function saveBusiness_(payload) {
     rows.forEach(function(row, index) { if (normalizeId_(row[0]) === id) { targetRow = index + 2; createdAt = row[3] || createdAt; } });
     const record = [id, name, payload.active === false ? '비활성' : '운영중', createdAt, new Date()];
     if (targetRow > 0) sheet.getRange(targetRow, 1, 1, record.length).setValues([record]); else sheet.appendRow(record);
-    return { id: id, name: name, active: payload.active !== false };
+    const business = { id: id, name: name, active: payload.active !== false };
+    return month ? withDashboard_(month, { business: business }) : business;
   });
 }
 
 function deleteBusiness_(payload) {
   return locked_(function() {
+    const month = payload.month ? validMonth_(payload.month) : '';
     const id = normalizeId_(payload.id), sheet = sheets_().business;
     if (sheet.getLastRow() < 2) throw new Error('업체를 찾을 수 없습니다.');
     const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.business.length).getValues();
-    for (let i = 0; i < rows.length; i++) if (normalizeId_(rows[i][0]) === id) { sheet.getRange(i + 2, 3).setValue('비활성'); sheet.getRange(i + 2, 5).setValue(new Date()); return { id: id }; }
+    for (let i = 0; i < rows.length; i++) if (normalizeId_(rows[i][0]) === id) {
+      sheet.getRange(i + 2, 3).setValue('비활성');
+      sheet.getRange(i + 2, 5).setValue(new Date());
+      return month ? withDashboard_(month, { id: id }) : { id: id };
+    }
     throw new Error('업체를 찾을 수 없습니다.');
   });
+}
+
+function withDashboard_(month, result) {
+  SpreadsheetApp.flush();
+  return Object.assign({}, result, { dashboard: getDashboard_({ month: month }) });
 }
 
 function upsert_(sheet, keyColumn, key, row) {
@@ -334,6 +379,24 @@ function upsert_(sheet, keyColumn, key, row) {
     for (let i = 0; i < keys.length; i++) if (String(keys[i][0]) === String(key)) { sheet.getRange(i + 2, 1, 1, row.length).setValues([row]); return; }
   }
   sheet.appendRow(row);
+}
+
+function upsertRows_(sheet, keyColumn, rows) {
+  if (!rows.length) return;
+  const lastRow = sheet.getLastRow();
+  const existing = {};
+  if (lastRow >= 2) {
+    const keys = sheet.getRange(2, keyColumn, lastRow - 1, 1).getDisplayValues();
+    for (let i = 0; i < keys.length; i++) existing[String(keys[i][0])] = i + 2;
+  }
+  const inserts = [];
+  rows.forEach(function(row) {
+    const key = String(row[keyColumn - 1]);
+    const targetRow = existing[key];
+    if (targetRow) sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
+    else inserts.push(row);
+  });
+  if (inserts.length) sheet.getRange(sheet.getLastRow() + 1, 1, inserts.length, inserts[0].length).setValues(inserts);
 }
 
 function upsertMonth_(sheet, month, row) {

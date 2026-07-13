@@ -117,7 +117,9 @@ async function demo(action, payload) {
     if (!business) throw new Error('업체를 찾을 수 없습니다.');
     const previous = info.previousReadings[business.id] || {};
     const record = { businessId: business.id, businessName: business.name, waterPrevious: Number(previous.waterCurrent || 0), waterCurrent: Number(payload.waterCurrent), waterUsage: Number(payload.waterCurrent) - Number(previous.waterCurrent || 0), electricPrevious: Number(previous.electricCurrent || 0), electricCurrent: Number(payload.electricCurrent), electricUsage: Number(payload.electricCurrent) - Number(previous.electricCurrent || 0), updatedAt: new Date().toISOString() };
-    store.readings[payload.month] = [...(store.readings[payload.month] || []).filter((r) => normalizedId(r.businessId) !== normalizedId(business.id)), record]; writeStore(store); return record;
+    store.readings[payload.month] = [...(store.readings[payload.month] || []).filter((r) => normalizedId(r.businessId) !== normalizedId(business.id)), record];
+    writeStore(store);
+    return { reading: record, dashboard: dashboard(store, payload.month) };
   }
   if (action === 'saveReadingsBulk') {
     const monthRows = [...(store.readings[payload.month] || [])];
@@ -130,11 +132,17 @@ async function demo(action, payload) {
       const index = monthRows.findIndex((row) => normalizedId(row.businessId) === normalizedId(business.id));
       if (index >= 0) monthRows[index] = record; else monthRows.push(record);
     }
-    store.readings[payload.month] = monthRows; writeStore(store); return { count: (payload.readings || []).length };
+    store.readings[payload.month] = monthRows; writeStore(store); return { count: (payload.readings || []).length, dashboard: dashboard(store, payload.month) };
   }
-  if (action === 'saveBill') { store.bills[payload.month] = { ...payload, updatedAt: new Date().toLocaleString('ko-KR') }; writeStore(store); return store.bills[payload.month]; }
-  if (action === 'saveBusiness') { const index = store.businesses.findIndex((b) => b.id === payload.id); if (index >= 0) store.businesses[index] = payload; else store.businesses.push(payload); writeStore(store); return payload; }
-  if (action === 'deleteBusiness') { const item = store.businesses.find((b) => b.id === payload.id); if (item) item.active = false; writeStore(store); return { id: payload.id }; }
+  if (action === 'saveBill') { store.bills[payload.month] = { ...payload, updatedAt: new Date().toLocaleString('ko-KR') }; writeStore(store); return { bill: store.bills[payload.month], dashboard: dashboard(store, payload.month) }; }
+  if (action === 'saveBusiness') {
+    const record = { id: normalizedId(payload.id), name: String(payload.name || '').trim(), active: payload.active !== false };
+    const index = store.businesses.findIndex((b) => normalizedId(b.id) === record.id);
+    if (index >= 0) store.businesses[index] = record; else store.businesses.push(record);
+    writeStore(store);
+    return { business: record, dashboard: payload.month ? dashboard(store, payload.month) : undefined };
+  }
+  if (action === 'deleteBusiness') { const item = store.businesses.find((b) => normalizedId(b.id) === normalizedId(payload.id)); if (item) item.active = false; writeStore(store); return { id: payload.id, dashboard: payload.month ? dashboard(store, payload.month) : undefined }; }
   throw new Error('지원하지 않는 요청입니다.');
 }
 
@@ -152,4 +160,4 @@ export async function logoutAdmin() {
 }
 export const saveBill = (payload) => call('saveBill', adminPayload(payload));
 export const saveBusiness = (payload) => call('saveBusiness', adminPayload(payload));
-export const deleteBusiness = (id) => call('deleteBusiness', adminPayload({ id }));
+export const deleteBusiness = (id, month) => call('deleteBusiness', adminPayload({ id, month }));

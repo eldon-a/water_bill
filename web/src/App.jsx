@@ -71,7 +71,6 @@ function Dashboard({ data, month, setMonth, onRefresh }) {
   const entered = new Set((data.readings || []).map((item) => normalizeId(item.businessId))).size;
   const total = data.businesses?.length || 0;
   const waterGap = number(bill.waterUsage) - number(data.totals?.waterUsage);
-  const electricGap = number(bill.electricUsage) - number(data.totals?.electricUsage);
 
   return (
     <main>
@@ -89,11 +88,11 @@ function Dashboard({ data, month, setMonth, onRefresh }) {
 
       <section className="summary-grid">
         <article className="card reconciliation">
-          <div className="card-title"><div><p className="eyebrow">RECONCILIATION</p><h2>고지서 대조</h2></div><span className={waterGap === 0 && electricGap === 0 ? 'status good' : 'status warn'}>{waterGap === 0 && electricGap === 0 ? '일치' : '차이 있음'}</span></div>
+          <div className="card-title"><div><p className="eyebrow">RECONCILIATION</p><h2>고지서 대조</h2></div><span className={waterGap === 0 ? 'status good' : 'status warn'}>{waterGap === 0 ? '일치' : '차이 있음'}</span></div>
           <div className="recon-row"><span className="utility-dot water-dot"/><div><b>수도</b><small>업체 합계 {fmt(data.totals?.waterUsage, 2)} m³</small></div><div className="recon-values"><b>{fmt(bill.waterUsage, 2)} m³</b><small className={waterGap === 0 ? 'ok' : 'diff'}>차이 {waterGap > 0 ? '+' : ''}{fmt(waterGap, 2)} m³</small></div></div>
           <div className="bar"><i style={{ width: `${Math.min(100, bill.waterUsage ? number(data.totals?.waterUsage) / number(bill.waterUsage) * 100 : 0)}%` }}/></div>
-          <div className="recon-row"><span className="utility-dot electric-dot"/><div><b>전기</b><small>업체 합계 {fmt(data.totals?.electricUsage, 2)} kWh</small></div><div className="recon-values"><b>{fmt(bill.electricUsage, 2)} kWh</b><small className={electricGap === 0 ? 'ok' : 'diff'}>차이 {electricGap > 0 ? '+' : ''}{fmt(electricGap, 2)} kWh</small></div></div>
-          <div className="bar electric-bar"><i style={{ width: `${Math.min(100, bill.electricUsage ? number(data.totals?.electricUsage) / number(bill.electricUsage) * 100 : 0)}%` }}/></div>
+          <div className="recon-row"><span className="utility-dot electric-dot"/><div><b>전기</b><small>업체별 전기 검침 없이 수도 사용 비율로 배분</small></div><div className="recon-values"><b>{fmt(bill.electricUsage, 2)} kWh</b><small>고지서 입력값</small></div></div>
+          <div className="bar electric-bar"><i style={{ width: `${Math.min(100, bill.waterUsage ? number(data.totals?.waterUsage) / number(bill.waterUsage) * 100 : 0)}%` }}/></div>
         </article>
         <article className="card action-card">
           <p className="eyebrow">QUICK ACTION</p><h2>이번 달 검침을 입력하세요</h2><p>아직 입력하지 않은 업체가 <b>{Math.max(0, total - entered)}곳</b> 있습니다. 계량기 수치를 확인하고 입력을 완료해 주세요.</p>
@@ -102,10 +101,10 @@ function Dashboard({ data, month, setMonth, onRefresh }) {
       </section>
 
       <section className="card table-card">
-        <div className="card-title"><div><p className="eyebrow">ALLOCATION DETAILS</p><h2>업체별 사용량 및 배분</h2></div><span className="subtle">미입력분은 남은 금액을 업체별로 균등 배분합니다</span></div>
-        <div className="table-wrap"><table><thead><tr><th>업체</th><th>수도 사용량</th><th>수도 비율</th><th>수도 배분액</th><th>전기 사용량</th><th>전기 비율</th><th>전기 배분액</th><th>청구 합계</th></tr></thead>
-          <tbody>{rows.length ? rows.map((row) => <tr key={row.businessId} className={row.isMissing ? 'missing-row' : ''}><td><strong>{row.businessName}</strong><small>{row.isMissing ? `미입력 · ${row.businessId}` : row.businessId}</small></td><td>{row.isMissing ? '—' : `${fmt(row.waterUsage, 2)} m³`}</td><td><span className={`ratio ${row.isMissing ? 'missing-ratio' : ''}`}>{fmt(row.waterRatio * 100, 1)}%</span></td><td>{won(row.waterAmount)}</td><td>{row.isMissing ? '—' : `${fmt(row.electricUsage, 2)} kWh`}</td><td><span className={`ratio electric-ratio ${row.isMissing ? 'missing-ratio' : ''}`}>{fmt(row.electricRatio * 100, 1)}%</span></td><td>{won(row.electricAmount)}</td><td><strong>{won(row.totalAmount)}</strong></td></tr>) : <tr><td colSpan="8"><Empty>등록된 업체가 없습니다.</Empty></td></tr>}</tbody>
-          {rows.length > 0 && <tfoot><tr><td>합계</td><td>{fmt(data.totals?.waterUsage, 2)} m³</td><td>100%</td><td>{won(bill.waterAmount)}</td><td>{fmt(data.totals?.electricUsage, 2)} kWh</td><td>100%</td><td>{won(bill.electricAmount)}</td><td>{won(number(bill.waterAmount) + number(bill.electricAmount))}</td></tr></tfoot>}
+        <div className="card-title"><div><p className="eyebrow">ALLOCATION DETAILS</p><h2>업체별 사용량 및 배분</h2></div><span className="subtle">수도와 전기 요금 모두 수도 사용 비율로 배분합니다</span></div>
+        <div className="table-wrap"><table><thead><tr><th>업체</th><th>수도 사용량</th><th>배분 비율</th><th>수도 배분액</th><th>전기 배분액</th><th>청구 합계</th></tr></thead>
+          <tbody>{rows.length ? rows.map((row) => <tr key={row.businessId} className={row.isMissing ? 'missing-row' : ''}><td><strong>{row.businessName}</strong><small>{row.isMissing ? `미입력 · ${row.businessId}` : row.businessId}</small></td><td>{row.isMissing ? '—' : `${fmt(row.waterUsage, 2)} m³`}</td><td><span className={`ratio ${row.isMissing ? 'missing-ratio' : ''}`}>{fmt(row.waterRatio * 100, 1)}%</span></td><td>{won(row.waterAmount)}</td><td>{won(row.electricAmount)}</td><td><strong>{won(row.totalAmount)}</strong></td></tr>) : <tr><td colSpan="6"><Empty>등록된 업체가 없습니다.</Empty></td></tr>}</tbody>
+          {rows.length > 0 && <tfoot><tr><td>합계</td><td>{fmt(data.totals?.waterUsage, 2)} m³</td><td>100%</td><td>{won(bill.waterAmount)}</td><td>{won(bill.electricAmount)}</td><td>{won(number(bill.waterAmount) + number(bill.electricAmount))}</td></tr></tfoot>}
         </table></div>
       </section>
     </main>
@@ -114,29 +113,28 @@ function Dashboard({ data, month, setMonth, onRefresh }) {
 
 function ReadingInput({ data, month, setMonth, onSaved, notify }) {
   const [businessId, setBusinessId] = useState('');
-  const [form, setForm] = useState({ waterCurrent: '', electricCurrent: '' });
+  const [form, setForm] = useState({ waterCurrent: '' });
   const [saving, setSaving] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const business = data.businesses.find((item) => sameId(item.id, businessId));
   const existing = data.readings.find((item) => sameId(item.businessId, businessId));
-  const previous = Object.entries(data.previousReadings || {}).find(([id]) => sameId(id, businessId))?.[1] || { waterCurrent: 0, electricCurrent: 0 };
+  const previous = Object.entries(data.previousReadings || {}).find(([id]) => sameId(id, businessId))?.[1] || { waterCurrent: 0 };
   const enteredIds = new Set(data.readings.map((item) => normalizeId(item.businessId)));
 
   useEffect(() => {
-    setForm({ waterCurrent: existing?.waterCurrent ?? '', electricCurrent: existing?.electricCurrent ?? '' });
-  }, [businessId, existing?.waterCurrent, existing?.electricCurrent]);
+    setForm({ waterCurrent: existing?.waterCurrent ?? '' });
+  }, [businessId, existing?.waterCurrent]);
 
   const usage = {
     water: form.waterCurrent === '' ? 0 : number(form.waterCurrent) - number(previous.waterCurrent),
-    electric: form.electricCurrent === '' ? 0 : number(form.electricCurrent) - number(previous.electricCurrent),
   };
-  const invalid = !businessId || form.waterCurrent === '' || form.electricCurrent === '' || usage.water < 0 || usage.electric < 0;
+  const invalid = !businessId || form.waterCurrent === '' || usage.water < 0;
 
   const submit = async () => {
     if (invalid) return;
     setSaving(true);
     try {
-      const result = await saveReading({ month, businessId, waterCurrent: number(form.waterCurrent), electricCurrent: number(form.electricCurrent) });
+      const result = await saveReading({ month, businessId, waterCurrent: number(form.waterCurrent) });
       notify(existing ? '검침 기록을 수정했습니다.' : '검침 기록을 저장했습니다.');
       await onSaved(result);
     } catch (error) { notify(error.message, 'error'); } finally { setSaving(false); }
@@ -149,17 +147,16 @@ function ReadingInput({ data, month, setMonth, onSaved, notify }) {
       <label className="field"><span>입주 업체</span><select value={businessId} onChange={(e) => setBusinessId(e.target.value)}><option value="">업체를 선택하세요</option>{data.businesses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       {business && <>
         <div className="divider"/>
-        <div className="step-label"><span>2</span><div><b>계량기 수치 입력</b><small>전월 수치는 최근 검침 기록에서 자동으로 불러옵니다.</small></div></div>
+        <div className="step-label"><span>2</span><div><b>수도 계량기 수치 입력</b><small>전월 수치는 최근 검침 기록에서 자동으로 불러옵니다.</small></div></div>
         <div className="meter-grid">
           <MeterBox type="water" title="수도 계량기" unit="m³" icon={Icons.water} previous={previous.waterCurrent} current={form.waterCurrent} usage={usage.water} onChange={(value) => setForm({ ...form, waterCurrent: value })}/>
-          <MeterBox type="electric" title="전기 계량기" unit="kWh" icon={Icons.bolt} previous={previous.electricCurrent} current={form.electricCurrent} usage={usage.electric} onChange={(value) => setForm({ ...form, electricCurrent: value })}/>
         </div>
-        {(usage.water < 0 || usage.electric < 0) && <p className="validation">현재 수치는 전월 수치보다 작을 수 없습니다.</p>}
-        <div className="confirm-summary"><div><span>{Icons.check}</span><p><b>{business.name}</b> · {month.replace('-', '년 ')}월</p></div><strong>수도 {fmt(usage.water, 2)} m³ <i/> 전기 {fmt(usage.electric, 2)} kWh</strong></div>
+        {usage.water < 0 && <p className="validation">현재 수도 수치는 전월 수치보다 작을 수 없습니다.</p>}
+        <div className="confirm-summary"><div><span>{Icons.check}</span><p><b>{business.name}</b> · {month.replace('-', '년 ')}월</p></div><strong>수도 {fmt(usage.water, 2)} m³</strong></div>
         <button className="primary submit" disabled={invalid || saving} onClick={submit}>{saving ? '저장 중…' : existing ? '검침 기록 수정' : '검침 기록 확인 및 저장'} {Icons.arrow}</button>
       </>}
     </section>
-    <section className="card recent-card"><div className="card-title"><h2>이번 달 입력 현황</h2><span className="subtle">{enteredIds.size} / {data.businesses.length} 완료</span></div><div className="reading-list">{data.businesses.map((item) => { const record = data.readings.find((r) => sameId(r.businessId, item.id)); return <button key={item.id} onClick={() => setBusinessId(item.id)}><span className={record ? 'done' : ''}>{record ? Icons.check : '—'}</span><div><b>{item.name}</b><small>{item.id}</small></div><em>{record ? `수도 ${fmt(record.waterUsage, 2)} · 전기 ${fmt(record.electricUsage, 2)}` : '미입력'}</em></button>; })}</div></section>
+    <section className="card recent-card"><div className="card-title"><h2>이번 달 입력 현황</h2><span className="subtle">{enteredIds.size} / {data.businesses.length} 완료</span></div><div className="reading-list">{data.businesses.map((item) => { const record = data.readings.find((r) => sameId(r.businessId, item.id)); return <button key={item.id} onClick={() => setBusinessId(item.id)}><span className={record ? 'done' : ''}>{record ? Icons.check : '—'}</span><div><b>{item.name}</b><small>{item.id}</small></div><em>{record ? `수도 ${fmt(record.waterUsage, 2)} m³` : '미입력'}</em></button>; })}</div></section>
     {bulkOpen && <BulkReadingModal businesses={data.businesses} previousReadings={data.previousReadings} targetMonth={previousMonth(month)} onClose={() => setBulkOpen(false)} notify={notify} onSaved={async (result) => { setBulkOpen(false); await onSaved(result); }}/>} 
   </main>;
 }
@@ -167,21 +164,21 @@ function ReadingInput({ data, month, setMonth, onSaved, notify }) {
 function BulkReadingModal({ businesses, previousReadings, targetMonth, onClose, onSaved, notify }) {
   const [rows, setRows] = useState(() => businesses.map((business) => {
     const record = Object.entries(previousReadings || {}).find(([id]) => sameId(id, business.id))?.[1];
-    return { businessId: business.id, businessName: business.name, waterCurrent: record?.waterCurrent ?? '', electricCurrent: record?.electricCurrent ?? '' };
+    return { businessId: business.id, businessName: business.name, waterCurrent: record?.waterCurrent ?? '' };
   }));
   const [saving, setSaving] = useState(false);
   const update = (index, key, value) => setRows(rows.map((row, rowIndex) => rowIndex === index ? { ...row, [key]: value } : row));
-  const validRows = rows.filter((row) => row.waterCurrent !== '' && row.electricCurrent !== '');
+  const validRows = rows.filter((row) => row.waterCurrent !== '');
   const submit = async () => {
     if (!validRows.length) return;
     setSaving(true);
     try {
-      const result = await saveReadingsBulk({ month: targetMonth, readings: validRows.map((row) => ({ businessId: row.businessId, waterCurrent: number(row.waterCurrent), electricCurrent: number(row.electricCurrent) })) });
+      const result = await saveReadingsBulk({ month: targetMonth, readings: validRows.map((row) => ({ businessId: row.businessId, waterCurrent: number(row.waterCurrent) })) });
       notify(`${targetMonth.replace('-', '년 ')}월 검침 기록 ${validRows.length}건을 저장했습니다.`);
       await onSaved(result);
     } catch (error) { notify(error.message, 'error'); } finally { setSaving(false); }
   };
-  return <div className="modal-backdrop" onMouseDown={onClose}><div className="modal bulk-modal" onMouseDown={(event) => event.stopPropagation()}><div className="card-title"><div><p className="eyebrow">PREVIOUS MONTH READINGS</p><h2>전월 검침 기록 일괄 등록</h2></div><span className="status good">{targetMonth.replace('-', '년 ')}월</span></div><p className="helper">각 업체의 전월 말 계량기 수치를 입력하세요. 값이 비어 있는 업체는 저장에서 제외됩니다.</p><div className="bulk-table"><div className="bulk-head"><span>업체명</span><span>수도 계량값 (m³)</span><span>전기 계량값 (kWh)</span></div>{rows.map((row, index) => <div className="bulk-row" key={row.businessId}><div><b>{row.businessName}</b><small>{row.businessId}</small></div><input type="number" min="0" step="0.01" value={row.waterCurrent} onChange={(event) => update(index, 'waterCurrent', event.target.value)} placeholder="0"/><input type="number" min="0" step="0.01" value={row.electricCurrent} onChange={(event) => update(index, 'electricCurrent', event.target.value)} placeholder="0"/></div>)}</div><div className="modal-actions bulk-actions"><small>{validRows.length} / {businesses.length}건 저장 예정</small><button className="secondary" onClick={onClose}>취소</button><button className="primary" disabled={!validRows.length || saving} onClick={submit}>{saving ? '저장 중…' : '일괄 저장'}</button></div></div></div>;
+  return <div className="modal-backdrop" onMouseDown={onClose}><div className="modal bulk-modal" onMouseDown={(event) => event.stopPropagation()}><div className="card-title"><div><p className="eyebrow">PREVIOUS MONTH READINGS</p><h2>전월 검침 기록 일괄 등록</h2></div><span className="status good">{targetMonth.replace('-', '년 ')}월</span></div><p className="helper">각 업체의 전월 말 수도 계량기 수치를 입력하세요. 값이 비어 있는 업체는 저장에서 제외됩니다.</p><div className="bulk-table"><div className="bulk-head"><span>업체명</span><span>수도 계량값 (m³)</span></div>{rows.map((row, index) => <div className="bulk-row" key={row.businessId}><div><b>{row.businessName}</b><small>{row.businessId}</small></div><input type="number" min="0" step="0.01" value={row.waterCurrent} onChange={(event) => update(index, 'waterCurrent', event.target.value)} placeholder="0"/></div>)}</div><div className="modal-actions bulk-actions"><small>{validRows.length} / {businesses.length}건 저장 예정</small><button className="secondary" onClick={onClose}>취소</button><button className="primary" disabled={!validRows.length || saving} onClick={submit}>{saving ? '저장 중…' : '일괄 저장'}</button></div></div></div>;
 }
 
 function MeterBox({ type, title, unit, icon, previous, current, usage, onChange }) {

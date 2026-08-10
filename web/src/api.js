@@ -28,9 +28,9 @@ function enteredPool(amount, billedUsage, enteredUsage, missingCount) {
 function demoSeedMonth(store, month) {
   if (Object.keys(store.readings).length) return;
   const prev = previousMonth(month);
-  const waterBase = [126, 86, 214, 163, 72], electricBase = [8420, 5180, 12340, 9240, 4730];
-  store.readings[prev] = store.businesses.map((b, i) => ({ businessId: b.id, businessName: b.name, waterPrevious: waterBase[i] - 18, waterCurrent: waterBase[i], waterUsage: 18 + i * 4, electricPrevious: electricBase[i] - 410, electricCurrent: electricBase[i], electricUsage: 410 + i * 65 }));
-  store.readings[month] = store.businesses.slice(0, 4).map((b, i) => ({ businessId: b.id, businessName: b.name, waterPrevious: waterBase[i], waterCurrent: waterBase[i] + [32, 18, 41, 27][i], waterUsage: [32, 18, 41, 27][i], electricPrevious: electricBase[i], electricCurrent: electricBase[i] + [860, 520, 1240, 680][i], electricUsage: [860, 520, 1240, 680][i] }));
+  const waterBase = [126, 86, 214, 163, 72];
+  store.readings[prev] = store.businesses.map((b, i) => ({ businessId: b.id, businessName: b.name, waterPrevious: waterBase[i] - 18, waterCurrent: waterBase[i], waterUsage: 18 + i * 4 }));
+  store.readings[month] = store.businesses.slice(0, 4).map((b, i) => ({ businessId: b.id, businessName: b.name, waterPrevious: waterBase[i], waterCurrent: waterBase[i] + [32, 18, 41, 27][i], waterUsage: [32, 18, 41, 27][i] }));
   store.bills[month] = { month, waterUsage: 125, waterAmount: 287500, electricUsage: 3500, electricAmount: 682000, memo: '공용부 사용량 포함', updatedAt: '2026. 7. 10. 오후 3:20' };
   writeStore(store);
 }
@@ -75,27 +75,27 @@ function dashboard(store, month) {
   const prevRecords = store.readings[previousMonth(month)] || [];
   const previousReadings = Object.fromEntries(businesses.map((b) => {
     const previous = prevRecords.find((r) => normalizedId(r.businessId) === normalizedId(b.id));
-    return [b.id, previous || { waterCurrent: 0, electricCurrent: 0 }];
+    return [b.id, previous || { waterCurrent: 0 }];
   }));
   const readings = (store.readings[month] || []).filter((r) => activeIds.has(normalizedId(r.businessId))).map((r) => {
-    const previous = previousReadings[normalizedId(r.businessId)] || { waterCurrent: 0, electricCurrent: 0 };
+    const previous = previousReadings[normalizedId(r.businessId)] || { waterCurrent: 0 };
     const waterPrevious = Number(previous.waterCurrent || 0), waterCurrent = Number(r.waterCurrent || 0);
-    const electricPrevious = Number(previous.electricCurrent || 0), electricCurrent = Number(r.electricCurrent || 0);
-    return { ...r, businessId: normalizedId(r.businessId), waterPrevious, waterUsage: Math.max(0, waterCurrent - waterPrevious), electricPrevious, electricUsage: Math.max(0, electricCurrent - electricPrevious) };
+    return { ...r, businessId: normalizedId(r.businessId), waterPrevious, waterUsage: Math.max(0, waterCurrent - waterPrevious), electricPrevious: 0, electricCurrent: 0, electricUsage: 0 };
   });
   const bill = store.bills[month] || {};
-  const totals = readings.reduce((sum, r) => ({ waterUsage: sum.waterUsage + Number(r.waterUsage || 0), electricUsage: sum.electricUsage + Number(r.electricUsage || 0) }), { waterUsage: 0, electricUsage: 0 });
+  const totals = readings.reduce((sum, r) => ({ waterUsage: sum.waterUsage + Number(r.waterUsage || 0), electricUsage: 0 }), { waterUsage: 0, electricUsage: 0 });
   const readingMap = Object.fromEntries(readings.map((r) => [normalizedId(r.businessId), r]));
   const missingCount = businesses.filter((b) => !readingMap[normalizedId(b.id)]).length;
   const waterBillAmount = Number(bill.waterAmount || 0), electricBillAmount = Number(bill.electricAmount || 0);
   const waterEnteredPool = enteredPool(waterBillAmount, bill.waterUsage, totals.waterUsage, missingCount);
-  const electricEnteredPool = enteredPool(electricBillAmount, bill.electricUsage, totals.electricUsage, missingCount);
+  const electricEnteredPool = enteredPool(electricBillAmount, bill.waterUsage, totals.waterUsage, missingCount);
   const allocations = businesses.map((business) => {
     const reading = readingMap[normalizedId(business.id)];
     const isMissing = !reading;
     const waterAmount = isMissing ? (missingCount ? (waterBillAmount - waterEnteredPool) / missingCount : 0) : (totals.waterUsage ? waterEnteredPool * reading.waterUsage / totals.waterUsage : 0);
-    const electricAmount = isMissing ? (missingCount ? (electricBillAmount - electricEnteredPool) / missingCount : 0) : (totals.electricUsage ? electricEnteredPool * reading.electricUsage / totals.electricUsage : 0);
-    return { businessId: business.id, businessName: business.name, waterUsage: 0, electricUsage: 0, ...(reading || {}), businessId: business.id, businessName: business.name, isMissing, waterRatio: waterBillAmount ? waterAmount / waterBillAmount : 0, electricRatio: electricBillAmount ? electricAmount / electricBillAmount : 0, waterAmount, electricAmount, totalAmount: waterAmount + electricAmount };
+    const electricAmount = isMissing ? (missingCount ? (electricBillAmount - electricEnteredPool) / missingCount : 0) : (totals.waterUsage ? electricEnteredPool * reading.waterUsage / totals.waterUsage : 0);
+    const share = waterBillAmount ? waterAmount / waterBillAmount : (electricBillAmount ? electricAmount / electricBillAmount : 0);
+    return { businessId: business.id, businessName: business.name, waterUsage: 0, electricUsage: 0, ...(reading || {}), businessId: business.id, businessName: business.name, isMissing, waterRatio: share, electricRatio: share, waterAmount, electricAmount, totalAmount: waterAmount + electricAmount };
   });
   return { month, businesses, allBusinesses, readings, previousReadings, bill, totals, allocations, missingCount };
 }
@@ -116,7 +116,7 @@ async function demo(action, payload) {
     const info = dashboard(store, payload.month); const business = info.allBusinesses.find((b) => normalizedId(b.id) === normalizedId(payload.businessId));
     if (!business) throw new Error('업체를 찾을 수 없습니다.');
     const previous = info.previousReadings[business.id] || {};
-    const record = { businessId: business.id, businessName: business.name, waterPrevious: Number(previous.waterCurrent || 0), waterCurrent: Number(payload.waterCurrent), waterUsage: Number(payload.waterCurrent) - Number(previous.waterCurrent || 0), electricPrevious: Number(previous.electricCurrent || 0), electricCurrent: Number(payload.electricCurrent), electricUsage: Number(payload.electricCurrent) - Number(previous.electricCurrent || 0), updatedAt: new Date().toISOString() };
+    const record = { businessId: business.id, businessName: business.name, waterPrevious: Number(previous.waterCurrent || 0), waterCurrent: Number(payload.waterCurrent), waterUsage: Number(payload.waterCurrent) - Number(previous.waterCurrent || 0), electricPrevious: 0, electricCurrent: 0, electricUsage: 0, updatedAt: new Date().toISOString() };
     store.readings[payload.month] = [...(store.readings[payload.month] || []).filter((r) => normalizedId(r.businessId) !== normalizedId(business.id)), record];
     writeStore(store);
     return { reading: record, dashboard: dashboard(store, payload.month) };
@@ -128,7 +128,7 @@ async function demo(action, payload) {
       const business = info.allBusinesses.find((b) => normalizedId(b.id) === normalizedId(item.businessId));
       if (!business) continue;
       const previous = info.previousReadings[business.id] || {};
-      const record = { businessId: business.id, businessName: business.name, waterPrevious: Number(previous.waterCurrent || 0), waterCurrent: Number(item.waterCurrent), waterUsage: Number(item.waterCurrent) - Number(previous.waterCurrent || 0), electricPrevious: Number(previous.electricCurrent || 0), electricCurrent: Number(item.electricCurrent), electricUsage: Number(item.electricCurrent) - Number(previous.electricCurrent || 0), updatedAt: new Date().toISOString() };
+      const record = { businessId: business.id, businessName: business.name, waterPrevious: Number(previous.waterCurrent || 0), waterCurrent: Number(item.waterCurrent), waterUsage: Number(item.waterCurrent) - Number(previous.waterCurrent || 0), electricPrevious: 0, electricCurrent: 0, electricUsage: 0, updatedAt: new Date().toISOString() };
       const index = monthRows.findIndex((row) => normalizedId(row.businessId) === normalizedId(business.id));
       if (index >= 0) monthRows[index] = record; else monthRows.push(record);
     }

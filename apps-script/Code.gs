@@ -166,18 +166,18 @@ function getDashboard_(payload) {
   // 전월 기록이 나중에 일괄 등록된 경우에도 기존 당월 행의 저장된 전월값을 사용하지 않고
   // 현재 DB의 실제 직전 기록을 기준으로 사용량을 다시 계산한다.
   const readings = storedReadings.map(function(item) {
-    const previous = previousReadings[normalizeId_(item.businessId)] || { waterCurrent: 0, electricCurrent: 0 };
+    const previous = previousReadings[normalizeId_(item.businessId)] || { waterCurrent: 0 };
     return Object.assign({}, item, {
       waterPrevious: num_(previous.waterCurrent),
       waterUsage: Math.max(0, num_(item.waterCurrent) - num_(previous.waterCurrent)),
-      electricPrevious: num_(previous.electricCurrent),
-      electricUsage: Math.max(0, num_(item.electricCurrent) - num_(previous.electricCurrent))
+      electricPrevious: 0,
+      electricCurrent: 0,
+      electricUsage: 0
     });
   });
   const bill = readBill_(sheets.bill, month);
   const totals = readings.reduce(function(sum, item) {
     sum.waterUsage += item.waterUsage;
-    sum.electricUsage += item.electricUsage;
     return sum;
   }, { waterUsage: 0, electricUsage: 0 });
   const allocations = allocateBills_(businesses, readings, bill, totals);
@@ -190,18 +190,19 @@ function allocateBills_(businesses, readings, bill, totals) {
   const missingCount = businesses.filter(function(item) { return !readingMap[normalizeId_(item.id)]; }).length;
   const waterBillAmount = num_(bill.waterAmount), electricBillAmount = num_(bill.electricAmount);
   const waterEnteredPool = enteredPool_(waterBillAmount, num_(bill.waterUsage), totals.waterUsage, missingCount);
-  const electricEnteredPool = enteredPool_(electricBillAmount, num_(bill.electricUsage), totals.electricUsage, missingCount);
+  const electricEnteredPool = enteredPool_(electricBillAmount, num_(bill.waterUsage), totals.waterUsage, missingCount);
   const waterMissingShare = missingCount ? (waterBillAmount - waterEnteredPool) / missingCount : 0;
   const electricMissingShare = missingCount ? (electricBillAmount - electricEnteredPool) / missingCount : 0;
   return businesses.map(function(business) {
     const reading = readingMap[normalizeId_(business.id)];
     const isMissing = !reading;
     const waterAmount = isMissing ? waterMissingShare : (totals.waterUsage ? waterEnteredPool * reading.waterUsage / totals.waterUsage : 0);
-    const electricAmount = isMissing ? electricMissingShare : (totals.electricUsage ? electricEnteredPool * reading.electricUsage / totals.electricUsage : 0);
+    const electricAmount = isMissing ? electricMissingShare : (totals.waterUsage ? electricEnteredPool * reading.waterUsage / totals.waterUsage : 0);
+    const share = waterBillAmount ? waterAmount / waterBillAmount : (electricBillAmount ? electricAmount / electricBillAmount : 0);
     return Object.assign({ businessId: business.id, businessName: business.name, waterUsage: 0, electricUsage: 0 }, reading || {}, {
       businessId: business.id, businessName: business.name, isMissing: isMissing,
-      waterRatio: waterBillAmount ? waterAmount / waterBillAmount : 0,
-      electricRatio: electricBillAmount ? electricAmount / electricBillAmount : 0,
+      waterRatio: share,
+      electricRatio: share,
       waterAmount: waterAmount, electricAmount: electricAmount, totalAmount: waterAmount + electricAmount
     });
   });
@@ -250,7 +251,7 @@ function previousReadingsByBusiness_(readings, businesses, month) {
   });
   const result = {};
   businesses.forEach(function(business) {
-    result[business.id] = latestById[normalizeId_(business.id)] || { waterCurrent: 0, electricCurrent: 0 };
+    result[business.id] = latestById[normalizeId_(business.id)] || { waterCurrent: 0 };
   });
   return result;
 }
@@ -290,10 +291,10 @@ function saveReading_(payload) {
     const sheets = sheets_();
     const business = readBusinesses_(sheets.business).filter(function(item) { return normalizeId_(item.id) === businessId && item.active; })[0];
     if (!business) throw new Error('운영 중인 업체를 찾을 수 없습니다.');
-    const previous = previousReadingFromRows_(readReadingRows_(sheets.reading), businessId, month) || { waterCurrent: 0, electricCurrent: 0 };
-    const waterCurrent = num_(payload.waterCurrent), electricCurrent = num_(payload.electricCurrent);
-    if (waterCurrent < previous.waterCurrent || electricCurrent < previous.electricCurrent) throw new Error('현재 계량기 수치는 전월 수치보다 작을 수 없습니다.');
-    const row = [month + '_' + businessId, month, businessId, business.name, previous.waterCurrent, waterCurrent, waterCurrent - previous.waterCurrent, previous.electricCurrent, electricCurrent, electricCurrent - previous.electricCurrent, new Date()];
+    const previous = previousReadingFromRows_(readReadingRows_(sheets.reading), businessId, month) || { waterCurrent: 0 };
+    const waterCurrent = num_(payload.waterCurrent);
+    if (waterCurrent < previous.waterCurrent) throw new Error('현재 수도 계량기 수치는 전월 수치보다 작을 수 없습니다.');
+    const row = [month + '_' + businessId, month, businessId, business.name, previous.waterCurrent, waterCurrent, waterCurrent - previous.waterCurrent, '', '', '', new Date()];
     upsert_(sheets.reading, 1, row[0], row);
     return withDashboard_(month, { reading: readingFromRow_(row) });
   });
@@ -315,11 +316,10 @@ function saveReadingsBulk_(payload) {
       if (!business) throw new Error('운영 중인 업체를 찾을 수 없습니다: ' + businessId);
       if (seen[businessId]) throw new Error('중복된 업체가 있습니다: ' + business.name);
       seen[businessId] = true;
-      const previous = previousReadingFromRows_(allReadings, businessId, month) || { waterCurrent: 0, electricCurrent: 0 };
+      const previous = previousReadingFromRows_(allReadings, businessId, month) || { waterCurrent: 0 };
       const waterCurrent = nonNegative_(item.waterCurrent, business.name + ' 수도 계량값');
-      const electricCurrent = nonNegative_(item.electricCurrent, business.name + ' 전기 계량값');
-      if (waterCurrent < previous.waterCurrent || electricCurrent < previous.electricCurrent) throw new Error(business.name + '의 계량값이 이전 기록보다 작습니다.');
-      return [month + '_' + businessId, month, businessId, business.name, previous.waterCurrent, waterCurrent, waterCurrent - previous.waterCurrent, previous.electricCurrent, electricCurrent, electricCurrent - previous.electricCurrent, new Date()];
+      if (waterCurrent < previous.waterCurrent) throw new Error(business.name + '의 수도 계량값이 이전 기록보다 작습니다.');
+      return [month + '_' + businessId, month, businessId, business.name, previous.waterCurrent, waterCurrent, waterCurrent - previous.waterCurrent, '', '', '', new Date()];
     });
     upsertRows_(sheets.reading, 1, prepared);
     return withDashboard_(month, { count: prepared.length, month: month });
